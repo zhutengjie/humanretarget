@@ -1128,6 +1128,7 @@ class G1Retargeter:
 
     def __init__(self, joint_space_retarget: bool = False) -> None:
         self.frame_rate = 120.0
+        self.dof_dim = 29
 
         # Indices into the 6-link tensors (fixed order above)
         self.l_foot_idx = 0
@@ -1458,7 +1459,7 @@ class G1Retargeter:
         base_pos = tracked_pos[self.base_idx]
         base_quat = tracked_quat[self.base_idx]
 
-        dof_pos = torch.zeros(29, device=tracked_pos.device)
+        dof_pos = torch.zeros(self.dof_dim, device=tracked_pos.device)
         if self.joint_space_retarget:
             human_data = {}
             for i, link_name in enumerate(self.LINK_ORDER):
@@ -1524,3 +1525,85 @@ class G1Retargeter:
     @property
     def calibrated(self) -> bool:
         return self._calibrated
+
+
+class AdamProRetargeter(G1Retargeter):
+    """Retargeter with geometry parameters tuned for Adam Pro."""
+
+    LINK_ORDER = (
+        "toeLeft",
+        "toeRight",
+        "wristYawLeft",
+        "wristYawRight",
+        "torso",
+        "pelvis",
+    )
+
+    def __init__(
+        self,
+        joint_space_retarget: bool = False,
+        robot_xml_file: str | None = None,
+        ik_config_file: str | None = None,
+    ) -> None:
+        # Reuse all calibration/mapping/velocity logic from G1 retargeter.
+        # Parameters below are then overridden with Adam Pro geometry.
+        super().__init__(joint_space_retarget=False)
+        self.dof_dim = 29
+
+        # Adam Pro physical parameters (derived from provided XML kinematic tree)
+        arm_scale = 0.95
+        leg_scale = 0.97
+        self.adam_shoulder_y = 0.165094
+        self.adam_arm_length = 0.340 * arm_scale
+        self.adam_pelvis_shoulder_z = 0.044 + 0.080 + 0.053 + 0.25923
+        self.adam_pelvis_torso_z = 0.044 + 0.080 + 0.053
+        self.adam_pelvis_z = 0.95 * leg_scale
+        self.adam_shoulder_anchor = torch.tensor(
+            [
+                [0.0, self.adam_shoulder_y, self.adam_pelvis_shoulder_z],
+                [0.0, -self.adam_shoulder_y, self.adam_pelvis_shoulder_z],
+            ],
+            dtype=torch.float32,
+        )
+        self.adam_leg_y = 0.0961925
+        self.adam_leg_z = 0.055
+
+        # Keep inherited mapping code unchanged by exposing compatibility aliases.
+        self.g1_shoulder_y = self.adam_shoulder_y
+        self.g1_arm_length = self.adam_arm_length
+        self.g1_pelvis_shoulder_z = self.adam_pelvis_shoulder_z
+        self.g1_pelvis_torso_z = self.adam_pelvis_torso_z
+        self.g1_pelvis_z = self.adam_pelvis_z
+        self.g1_shoulder_anchor = self.adam_shoulder_anchor
+        self.g1_leg_y = self.adam_leg_y
+        self.g1_leg_z = self.adam_leg_z
+
+        # Reset calibrated physical parameters based on Adam Pro geometry
+        self.aug_pelvis_z = self.adam_pelvis_z * 1.0
+        self.aug_arm_length = torch.tensor([self.adam_arm_length, self.adam_arm_length]) * 1.0
+        self.aug_shoulder_anchor = self.adam_shoulder_anchor.clone()
+        self.foot_offset = torch.tensor([[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
+        self._calibrated = False
+
+        # Optional IK retargeting for Adam Pro
+        self.joint_space_retarget = joint_space_retarget
+        if self.joint_space_retarget:
+            if robot_xml_file is None or ik_config_file is None:
+                raise ValueError(
+                    "AdamProRetargeter(joint_space_retarget=True) requires "
+                    "both robot_xml_file and ik_config_file."
+                )
+            if not os.path.exists(robot_xml_file):
+                raise FileNotFoundError(f"Adam Pro robot xml not found: {robot_xml_file}")
+            if not os.path.exists(ik_config_file):
+                raise FileNotFoundError(f"Adam Pro ik config not found: {ik_config_file}")
+
+            from gs_env.common.utils.motion_utils import GeneralMotionRetargeting
+
+            self.joint_space_retargeter = GeneralMotionRetargeting(
+                robot_xml_file=robot_xml_file,
+                ik_config_file=ik_config_file,
+                aligned_fps=60.0,
+            )
+
+

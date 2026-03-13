@@ -1,0 +1,15 @@
+Hips: pelvis
+Spine1: torso
+
+LeftFoot: ankle_Left
+RightFoot: ankle_Right
+
+LeftArm: shoulderRoll_Left
+RightArm: shoulderRoll_Right
+
+LeftForeArm: elbow_Left
+RightForeArm: elbow_Right
+
+LeftHand: wristRoll_Left
+RightHand: wristRoll_Right
+
